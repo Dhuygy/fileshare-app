@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block body %}
+<header>
+  <h1>Bestanden</h1>
+  <form method="post" action="{{ url_for('logout') }}"><button>Uitloggen</button></form>
+</header>
+{% if files %}
+<table>
+  <thead><tr><th>Naam</th><th>Beschrijving</th><th>Grootte</th><th>Datum</th></tr></thead>
+  <tbody>
+  {% for f in files %}
+    <tr>
+      <td><a href="{{ url_for('download', file_id=f.id) }}">{{ f.filename }}</a></td>
+      <td>{{ f.description }}</td>
+      <td>{{ f.size_bytes | int | filesizeformat }}</td>
+      <td>{{ f.created_at[:10] }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Nog geen bestanden. Upload er een via de API.</p>
+{% endif %}
+<footer>Versie: {{ version }}</footer>
+{% endblock %}

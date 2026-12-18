@@ -1,0 +1,73 @@
+# Pipeline 2: app testen en daarna pas uitrollen, zonder de infrastructuur aan te raken
+name: App
+
+on:
+  push:
+    branches: [main]
+    paths: ["api/**", "web/**", "tests/**", "requirements-dev.txt", ".github/workflows/deploy.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: python:3.13-slim
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: pip install --quiet -r requirements-dev.txt
+      - run: python -m pytest -v
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    container: python:3.13-slim
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write # nodig voor de OIDC-login op AWS
+    env:
+      ASG: fileshare-web
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: eu-north-1
+      - run: pip install --quiet awscli==1.46.3
+
+      - name: Lambda-code vernieuwen
+        working-directory: api
+        run: |
+          python -m zipfile -c ../api.zip *.py
+          for name in fileshare-upload fileshare-confirm; do
+            aws lambda update-function-code --function-name "$name" --zip-file fileb://../api.zip --query LastUpdateStatus --output text
+            aws lambda wait function-updated-v2 --function-name "$name"
+          done
+
+      - name: Website uploaden
+        working-directory: web
+        run: |
+          echo "$GITHUB_SHA" | cut -c1-7 > VERSION
+          python -m zipfile -c ../web.zip *
+          aws s3 cp ../web.zip "s3://${{ vars.ARTIFACTS_BUCKET }}/web.zip" --only-show-errors
+
+      - name: Webservers één voor één vervangen
+        run: |
+          id=$(aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG" \
+            --preferences MinHealthyPercentage=50,InstanceWarmup=60 --query InstanceRefreshId --output text)
+          while true; do
+            status=$(aws autoscaling describe-instance-refreshes --auto-scaling-group-name "$ASG" \
+              --instance-refresh-ids "$id" --query 'InstanceRefreshes[0].Status' --output text)
+            echo "$status"
+            case "$status" in
+              Successful) exit 0 ;;
+              Failed|Cancelled|RollbackFailed|RollbackSuccessful) exit 1 ;;
+            esac
+            sleep 20
+          done

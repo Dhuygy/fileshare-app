@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Fileshare</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post">
+  <label>Wachtwoord <input type="password" name="password" required autofocus autocomplete="current-password"></label>
+  <button>Inloggen</button>
+</form>
+{% endblock %}
